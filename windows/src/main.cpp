@@ -4,6 +4,7 @@
 #include "player/PreviewProvider.h"
 #include "library/LibraryController.h"
 #include "library/ThumbnailService.h"
+#include "network/CertTrust.h"
 #include "network/NetworkController.h"
 #include "tv/TvController.h"
 #include "platform/SingleInstance.h"
@@ -18,7 +19,9 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QNetworkAccessManager>
 #include <QQmlApplicationEngine>
+#include <QQmlNetworkAccessManagerFactory>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -110,7 +113,17 @@ int main(int argc, char *argv[])
     NetworkController net(dataDir, QStringLiteral(CHAOSPLAY_VERSION));
     TvController tv(&net);
     QObject::connect(&controller, &AppController::recentChanged, &library, &LibraryController::refreshProgress);
+    // Poster images and thumbnails loaded by QML trust the self-signed certificates the user accepted
+    struct TrustingNamFactory : QQmlNetworkAccessManagerFactory {
+        QNetworkAccessManager *create(QObject *parent) override
+        {
+            auto *nam = new QNetworkAccessManager(parent);
+            CertTrust::install(nam);
+            return nam;
+        }
+    } namFactory;
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&namFactory); // declared first: outlives the engine
     engine.rootContext()->setContextProperty(QStringLiteral("app"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("windowCtl"), &windowCtl);
     engine.rootContext()->setContextProperty(QStringLiteral("tools"), &tools);

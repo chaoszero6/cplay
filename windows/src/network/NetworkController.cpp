@@ -1,4 +1,5 @@
 #include "NetworkController.h"
+#include "CertTrust.h"
 #include "LocalMediaServer.h"
 #include "core/LibraryRules.h"
 #include "core/MediaFiles.h"
@@ -61,6 +62,7 @@ NetworkController::NetworkController(const QString &dataDir, const QString &vers
         m_deviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         settings.setValue(QStringLiteral("network/deviceId"), m_deviceId);
     }
+    CertTrust::install(&m_nam);
     load();
     LocationResolver::install([this](const QString &l) { return resolve(l); },
                               [this](const QString &l) { return titleFor(l); });
@@ -89,11 +91,32 @@ void NetworkController::load()
             s.userId = o.value("userId").toString();
             s.controlUrl = o.value("controlUrl").toString();
             s.addedMs = qint64(o.value("added").toDouble());
+            s.trustCert = o.value("trustCert").toBool(false);
             if (!s.id.isEmpty() && !s.type.isEmpty()) m_servers << s;
         }
     }
-    QWriteLocker w(&m_lock);
-    for (const auto &s : std::as_const(m_servers)) m_secretCache.insert(s.id, m_secrets.get(s.id));
+    {
+        QWriteLocker w(&m_lock);
+        for (const auto &s : std::as_const(m_servers)) m_secretCache.insert(s.id, m_secrets.get(s.id));
+    }
+    refreshTrust();
+}
+
+void NetworkController::refreshTrust()
+{
+    QSet<QString> hosts;
+    {
+        QReadLocker r(&m_lock);
+        for (const auto &s : std::as_const(m_servers))
+            if (s.trustCert) hosts << QUrl(s.base).host().toLower();
+    }
+    CertTrust::setHosts(hosts);
+}
+
+void NetworkController::failSave(const QString &message, const QString &id)
+{
+    refreshTrust();
+    emit serverSaved(false, message, id);
 }
 
 void NetworkController::save() const
@@ -103,7 +126,8 @@ void NetworkController::save() const
         QReadLocker r(&m_lock);
         for (const auto &s : m_servers)
             a << QJsonObject{{"id", s.id}, {"type", s.type}, {"name", s.name}, {"address", s.address}, {"user", s.user},
-                             {"base", s.base}, {"userId", s.userId}, {"controlUrl", s.controlUrl}, {"added", double(s.addedMs)}};
+                             {"base", s.base}, {"userId", s.userId}, {"controlUrl", s.controlUrl}, {"added", double(s.addedMs)},
+                             {"trustCert", s.trustCert}};
     }
     QDir().mkpath(m_dataDir);
     QSaveFile f(m_dataDir + QStringLiteral("/servers.json"));
@@ -140,14 +164,17 @@ QVariantMap NetworkController::server(const QString &id) const
 {
     const Server s = serverById(id);
     return {{"id", s.id}, {"type", s.type}, {"name", s.name}, {"address", s.address}, {"user", s.user},
-            {"hasPassword", !secretFor(id).isEmpty()}};
+            {"hasPassword", !secretFor(id).isEmpty()}, {"trustCert", s.trustCert}};
 }
 
 QVariantList NetworkController::serverTypes() const
 {
     auto t = [](const char *key, const char *hint, bool user, const char *help) {
+        const QByteArray k(key);
+        // Servers that can use HTTPS offer the self-signed certificate option
+        const bool tls = k == "jellyfin" || k == "nextcloud" || k == "webdav";
         return QVariantMap{{"key", key}, {"label", typeLabel(key)}, {"icon", typeIcon(key)}, {"addressHint", hint},
-                           {"needsUser", user}, {"help", help}};
+                           {"needsUser", user}, {"needsTls", tls}, {"help", help}};
     };
     return {t("jellyfin", "http://192.168.1.10:8096", true, "Your Jellyfin server address. CPlay signs in once and keeps only the access token."),
             t("nextcloud", "cloud.example.com", true, "Your Nextcloud address. Use an app password if two-factor sign-in is on."),
@@ -170,6 +197,7 @@ void NetworkController::commitServer(const Server &s, const QString &secret, boo
     }
     if (!keepSecret) m_secrets.set(s.id, secret);
     save();
+    refreshTrust();
     emit serversChanged();
 }
 
@@ -182,6 +210,7 @@ void NetworkController::removeServer(const QString &id)
     }
     m_secrets.remove(id);
     save();
+    refreshTrust();
     emit serversChanged();
 }
 
@@ -211,7 +240,7 @@ void NetworkController::request(const QByteArray &verb, const QString &url, cons
             else if (e == QNetworkReply::HostNotFoundError) error = QStringLiteral("Server not found. Check the address");
             else if (e == QNetworkReply::ConnectionRefusedError) error = QStringLiteral("The server refused the connection. Check the address and port");
             else if (e >= QNetworkReply::SslHandshakeFailedError && e <= QNetworkReply::UnknownNetworkError && reply->error() == QNetworkReply::SslHandshakeFailedError)
-                error = QStringLiteral("Secure connection failed (certificate not trusted)");
+                error = QStringLiteral("Secure connection failed. If this server uses a self-signed certificate, tick \"Trust this server's certificate\"");
             else error = reply->errorString();
         }
         done(status, data, error);
@@ -242,15 +271,17 @@ void NetworkController::saveServer(const QVariantMap &form)
     s.address = form.value("address").toString().trimmed();
     s.user = form.value("user").toString().trimmed();
     s.addedMs = old.addedMs > 0 ? old.addedMs : QDateTime::currentMSecsSinceEpoch();
+    s.trustCert = form.value("trustCert").toBool() && (s.type == QLatin1String("jellyfin") || s.type == QLatin1String("nextcloud") || s.type == QLatin1String("webdav"));
     QString password = form.value("password").toString();
     // Editing without typing the password again keeps the saved one (same user)
     const bool keep = password.isEmpty() && !old.id.isEmpty() && old.user == s.user && s.type != QLatin1String("jellyfin");
     if (keep) password = secretFor(s.id);
     QString name = form.value("name").toString().trimmed();
-    if (s.address.isEmpty()) { emit serverSaved(false, QStringLiteral("Type the server address"), s.id); return; }
+    if (s.address.isEmpty()) { failSave(QStringLiteral("Type the server address"), s.id); return; }
 
     if (s.type == QLatin1String("jellyfin")) {
         s.base = jellyfinServerUrl(s.address);
+        CertTrust::setTrusted(QUrl(s.base).host(), s.trustCert); // the test connection honours the choice too
         if (password.isEmpty() && !old.id.isEmpty() && old.user == s.user && !secretFor(s.id).isEmpty()) {
             // Only the name/address changed: keep the token
             s.userId = old.userId;
@@ -259,12 +290,12 @@ void NetworkController::saveServer(const QVariantMap &form)
             return;
         }
         request("GET", s.base + QStringLiteral("/System/Info/Public"), {}, {}, [=, this](int st, const QByteArray &info, const QString &err) mutable {
-            if (st != 200) { emit serverSaved(false, err.isEmpty() ? jellyfinError(st) : err, s.id); return; }
+            if (st != 200) { failSave(err.isEmpty() ? jellyfinError(st) : err, s.id); return; }
             const QString serverName = QJsonDocument::fromJson(info).object().value("ServerName").toString();
             request("POST", s.base + QStringLiteral("/Users/AuthenticateByName"), jellyfinHeaders(), jellyfinAuthBody(s.user, password).toUtf8(),
                     [=, this](int st2, const QByteArray &body, const QString &err2) mutable {
                 const auto auth = parseJellyfinAuth(body);
-                if (st2 != 200 || !auth) { emit serverSaved(false, err2.isEmpty() ? jellyfinError(st2 == 200 ? 401 : st2) : err2, s.id); return; }
+                if (st2 != 200 || !auth) { failSave(err2.isEmpty() ? jellyfinError(st2 == 200 ? 401 : st2) : err2, s.id); return; }
                 s.userId = auth->userId;
                 s.name = name.isEmpty() ? (serverName.isEmpty() ? QStringLiteral("Jellyfin") : serverName) : name;
                 finishSave(true, {}, s, auth->token, false);
@@ -274,12 +305,13 @@ void NetworkController::saveServer(const QVariantMap &form)
     }
     if (s.type == QLatin1String("nextcloud") || s.type == QLatin1String("webdav")) {
         s.base = s.type == QLatin1String("nextcloud") ? nextcloudDavRoot(s.address, s.user) : webDavRoot(s.address);
+        CertTrust::setTrusted(QUrl(s.base).host(), s.trustCert); // the test connection honours the choice too
         s.name = name.isEmpty() ? (s.type == QLatin1String("nextcloud") ? QStringLiteral("Nextcloud") : QUrl(s.base).host()) : name;
         QList<QPair<QByteArray, QByteArray>> h{{"Depth", "0"}, {"Content-Type", "application/xml"}};
         if (!s.user.isEmpty()) h << qMakePair(QByteArray("Authorization"), basicAuth(s.user, password).toUtf8());
         request("PROPFIND", s.base, h, propfindBody(), [=, this](int st, const QByteArray &, const QString &err) {
             if (st == 207 || st == 200) finishSave(true, {}, s, password, keep);
-            else emit serverSaved(false, st == 401 ? QStringLiteral("Wrong user name or password")
+            else failSave(st == 401 ? QStringLiteral("Wrong user name or password")
                                        : st == 404 ? QStringLiteral("No WebDAV folder at this address")
                                        : (err.isEmpty() ? QStringLiteral("Server answered %1").arg(st) : err), s.id);
         });
@@ -288,7 +320,7 @@ void NetworkController::saveServer(const QVariantMap &form)
     if (s.type == QLatin1String("dlna")) {
         request("GET", s.address, {}, {}, [=, this](int st, const QByteArray &xml, const QString &err) mutable {
             const auto dev = st == 200 ? parseDeviceDescription(xml, s.address, QStringLiteral("ContentDirectory")) : std::nullopt;
-            if (!dev) { emit serverSaved(false, err.isEmpty() ? QStringLiteral("No DLNA media server at this address") : err, s.id); return; }
+            if (!dev) { failSave(err.isEmpty() ? QStringLiteral("No DLNA media server at this address") : err, s.id); return; }
             s.controlUrl = dev->controlUrl;
             s.name = name.isEmpty() ? dev->name : name;
             finishSave(true, {}, s, {}, false);
@@ -302,7 +334,7 @@ void NetworkController::saveServer(const QVariantMap &form)
     }
     if (s.type == QLatin1String("smb") || s.type == QLatin1String("ftp") || s.type == QLatin1String("nfs")) {
         const ShareAddress a = s.type == QLatin1String("smb") ? parseSmb(s.address) : s.type == QLatin1String("ftp") ? parseFtp(s.address) : parseNfs(s.address);
-        if (!a.valid()) { emit serverSaved(false, QStringLiteral("That address doesn't look right"), s.id); return; }
+        if (!a.valid()) { failSave(QStringLiteral("That address doesn't look right"), s.id); return; }
         s.name = name.isEmpty() ? (a.share.isEmpty() ? a.host : a.host + QStringLiteral(" · ") + a.share.section(u'/', -1)) : name;
         Server copy = s;
         ShareLogin login = loginFor(copy);
@@ -318,7 +350,7 @@ void NetworkController::saveServer(const QVariantMap &form)
         });
         return;
     }
-    emit serverSaved(false, QStringLiteral("Unknown kind of server"), s.id);
+    failSave(QStringLiteral("Unknown kind of server"), s.id);
 }
 
 ShareLogin NetworkController::loginFor(const Server &s) const
@@ -583,6 +615,7 @@ ResolvedLocation NetworkController::resolve(const QString &location)
         const Server s = serverById(jf->first);
         if (s.id.isEmpty()) { out.error = QStringLiteral("This Jellyfin server was removed from CPlay"); return out; }
         out.url = jellyfinStreamUrl(s.base, jf->second);
+        out.insecureTls = s.trustCert;
         out.httpHeaders << QStringLiteral("Authorization: ") + jellyfinAuthHeader(m_deviceId, m_version, secretFor(s.id));
         return out;
     }
@@ -593,6 +626,7 @@ ResolvedLocation NetworkController::resolve(const QString &location)
         if (s.id.isEmpty()) { out.error = QStringLiteral("This network source was removed from CPlay"); return out; }
         if (s.type == QLatin1String("nextcloud") || s.type == QLatin1String("webdav")) {
             out.url = path;
+            out.insecureTls = s.trustCert;
             if (!s.user.isEmpty()) out.httpHeaders << QStringLiteral("Authorization: ") + basicAuth(s.user, secretFor(s.id));
             return out;
         }

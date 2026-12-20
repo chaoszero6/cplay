@@ -404,7 +404,10 @@ void MpvPlayer::open(const QString &location, qint64 startMs)
         emit errorStringChanged();
         return;
     }
-    if (m_mpv) FramePreviewer::setHeaders(m_mpv.get(), resolved.httpHeaders);
+    if (m_mpv) {
+        FramePreviewer::setHeaders(m_mpv.get(), resolved.httpHeaders);
+        FramePreviewer::setTlsVerify(m_mpv.get(), !resolved.insecureTls);
+    }
     emit endedChanged();
     emit positionChanged();
     QStringList args{QStringLiteral("loadfile"), target, QStringLiteral("replace")};

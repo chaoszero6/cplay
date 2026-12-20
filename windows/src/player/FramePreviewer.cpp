@@ -58,11 +58,17 @@ bool FramePreviewer::open(const QString &source, int timeoutMs)
     const ResolvedLocation r = LocationResolver::resolve(source);
     if (!r.error.isEmpty() || r.url.isEmpty()) return false;
     setHeaders(m_mpv, r.httpHeaders);
+    setTlsVerify(m_mpv, !r.insecureTls);
     const QByteArray path = r.url.toUtf8();
     const char *cmd[] = {"loadfile", path.constData(), nullptr};
     if (mpv_command(m_mpv, cmd) < 0) return false;
     m_loaded = waitFor(MPV_EVENT_FILE_LOADED, timeoutMs);
     return m_loaded;
+}
+
+void FramePreviewer::setTlsVerify(mpv_handle *mpv, bool verify)
+{
+    mpv_set_property_string(mpv, "tls-verify", verify ? "yes" : "no");
 }
 
 void FramePreviewer::setHeaders(mpv_handle *mpv, const QStringList &headers)

@@ -11,11 +11,13 @@ Popup {
     property string error: ""
     readonly property var info: net.serverTypes.find(t => t.key === type) || ({})
     readonly property bool needsUser: info.needsUser === true
+    readonly property bool needsTls: info.needsTls === true
 
     function openNew(kind) {
         editId = ""
         type = kind || "jellyfin"
         nameField.text = ""; addressField.text = ""; userField.text = ""; passwordField.text = ""
+        trustBox.checked = false
         error = ""; busy = false
         open()
         addressField.forceActiveFocus()
@@ -25,6 +27,7 @@ Popup {
         editId = id
         type = s.type
         nameField.text = s.name; addressField.text = s.address; userField.text = s.user; passwordField.text = ""
+        trustBox.checked = s.trustCert === true
         error = ""; busy = false
         open()
     }
@@ -32,7 +35,7 @@ Popup {
         if (busy) return
         error = ""
         busy = true
-        net.saveServer({ id: editId, type: type, name: nameField.text, address: addressField.text, user: userField.text, password: passwordField.text })
+        net.saveServer({ id: editId, type: type, name: nameField.text, address: addressField.text, user: userField.text, password: passwordField.text, trustCert: trustBox.checked })
     }
 
     modal: true
@@ -89,6 +92,60 @@ Popup {
             }
             Text { text: "Name"; color: Theme.pageText; font.family: Theme.fontFamily; font.pixelSize: 13 }
             PageField { id: nameField; Layout.fillWidth: true; placeholderText: "Optional"; onAccepted: dlg.submit() }
+        }
+
+        // Self-signed HTTPS: off by default, accepted per server by the user (spec 19.8)
+        Item {
+            id: trustRow
+            Layout.fillWidth: true
+            visible: dlg.needsTls
+            implicitHeight: trustLayout.implicitHeight
+
+            MouseArea { anchors.fill: parent; enabled: !dlg.busy; onClicked: trustBox.toggle() }
+
+            RowLayout {
+                id: trustLayout
+                width: parent.width
+                spacing: 10
+                AbstractButton {
+                    id: trustBox
+                    checkable: true
+                    enabled: !dlg.busy
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 18
+                    Layout.preferredHeight: 18
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Trust this server's certificate"
+                    background: Rectangle {
+                        radius: 4
+                        color: trustBox.checked ? Theme.pageAccent : "transparent"
+                        border.color: trustBox.checked ? Theme.pageAccent : Theme.pageBorder
+                        border.width: 1
+                    }
+                    contentItem: Text {
+                        text: "\u2713"
+                        visible: trustBox.checked
+                        color: "white"
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 12
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "Trust this server's certificate (self-signed)"
+                        color: Theme.pageText; font.family: Theme.fontFamily; font.pixelSize: 13
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "Only for a server you control. The connection stays encrypted, but CPlay can't check who answers."
+                        color: Theme.pageTextMuted; font.family: Theme.fontFamily; font.pixelSize: 11
+                    }
+                }
+            }
         }
 
         Rectangle {

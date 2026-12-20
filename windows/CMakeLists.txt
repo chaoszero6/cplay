@@ -51,6 +51,7 @@ add_library(chaosplay_net STATIC
     src/network/ShareFs.h src/network/ShareFs.cpp
     src/network/SecretStore.h src/network/SecretStore.cpp
     src/network/NetworkController.h src/network/NetworkController.cpp
+    src/network/CertTrust.h src/network/CertTrust.cpp
     src/tv/TvController.h src/tv/TvController.cpp
     src/player/LocationResolver.h src/player/LocationResolver.cpp
 )

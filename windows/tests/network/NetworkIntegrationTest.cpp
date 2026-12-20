@@ -1,6 +1,7 @@
 // End-to-end network tests against the local mock servers in tools/test-servers
 // (start them with HOSTADDR=127.0.0.1; every test is skipped when they are not running).
 // Never points at real servers.
+#include "network/CertTrust.h"
 #include "network/NetworkController.h"
 
 #include <QEventLoop>
@@ -25,6 +26,7 @@ static bool reachable(int port)
 static QByteArray httpGet(const QString &url, const QStringList &headers = {}, const QByteArray &range = {}, int *status = nullptr)
 {
     QNetworkAccessManager nam;
+    CertTrust::install(&nam); // only trusted hosts (self-signed test server) are accepted
     QNetworkRequest req{QUrl(url)};
     for (const auto &h : headers) req.setRawHeader(h.section(u':', 0, 0).trimmed().toUtf8(), h.section(u':', 1).trimmed().toUtf8());
     if (!range.isEmpty()) req.setRawHeader("Range", range);
@@ -250,6 +252,39 @@ private slots:
         int status = 0;
         httpGet(local.left(local.lastIndexOf('/') - 32) + "notarealtokennotarealtoken123456/x.mp4", {}, {}, &status);
         QCOMPARE(status, 404);
+    }
+
+    void selfSignedTls()
+    {
+        if (!reachable(8769)) QSKIP("TLS WebDAV not running (tools/test-servers :8769)");
+        const QString address = QStringLiteral("https://127.0.0.1:8769/remote.php/dav/files/test/");
+        // Without the user's acceptance the certificate is refused, with a hint on how to accept it
+        QString msg;
+        save({{"type", "webdav"}, {"address", address}, {"user", "test"}, {"password", "secret"}}, false, &msg);
+        QVERIFY(msg.contains("Trust this server's certificate"));
+        // Accepted: the server is saved, browsed, and its media plays over HTTPS
+        const QString id = save({{"type", "webdav"}, {"address", address}, {"user", "test"}, {"password", "secret"}, {"trustCert", true}});
+        QVERIFY(!id.isEmpty());
+        QVERIFY(m_net->server(id).value("trustCert").toBool());
+        const auto movies = find(browse(id, ""), "Movies");
+        QVERIFY(movies.value("isFolder").toBool());
+        const auto files = browse(id, movies.value("id").toString());
+        const QString key = find(files, "Charlie Fractal.mp4").value("playKey").toString();
+        QVERIFY(key.startsWith("cplay-net://"));
+        const ResolvedLocation r = m_net->resolve(key);
+        QVERIFY(r.insecureTls);
+        QCOMPARE(httpGet(r.url, r.httpHeaders), fileBytes("dav/Movies/Charlie Fractal.mp4"));
+        // The choice is stored, and it is per host: another name for the same server is still refused
+        QFile f(m_dir.path() + QStringLiteral("/servers.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(f.readAll().contains("\"trustCert\": true"));
+        QString other;
+        save({{"type", "webdav"}, {"address", "https://127.0.0.2:8769/remote.php/dav/files/test/"}, {"user", "test"}, {"password", "secret"}}, false, &other);
+        QVERIFY(other.contains("Trust this server's certificate"));
+        // Removing the server withdraws the trust
+        m_net->removeServer(id);
+        save({{"type", "webdav"}, {"address", address}, {"user", "test"}, {"password", "secret"}}, false, &msg);
+        QVERIFY(msg.contains("Trust this server's certificate"));
     }
 
     void removedServer()

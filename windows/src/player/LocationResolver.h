@@ -16,6 +16,7 @@ struct ResolvedLocation {
     QStringList subtitles;    // extra subtitle URLs/paths to add after loading
     QString title;            // display title when the key has one
     QString error;            // non-empty: cannot be opened (e.g. server removed)
+    bool insecureTls = false; // the user accepted this server's self-signed certificate
 };
 
 namespace LocationResolver {

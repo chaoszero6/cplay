@@ -28,6 +28,8 @@ public:
     QImage thumbnail(const QString &source, QSize maxSize, qint64 *durationMs, int timeoutMs = 8000);
     /** Sets mpv's per-request HTTP headers (network sources). */
     static void setHeaders(mpv_handle *mpv, const QStringList &headers);
+    /** Verify HTTPS certificates ("yes") or accept self-signed ones for the next load ("no"). */
+    static void setTlsVerify(mpv_handle *mpv, bool verify);
 
 private:
     bool open(const QString &source, int timeoutMs);

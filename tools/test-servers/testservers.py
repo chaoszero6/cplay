@@ -4,16 +4,18 @@
   :8765  static HTTP + HLS        (www/)
   :8766  WebDAV, Nextcloud layout (dav/ served at /remote.php/dav/files/test/), Basic auth test:secret
   :18096 mock Jellyfin            (user test / secret, serves www/Bravo Bars.mp4 as items)
+  :8769  the same WebDAV over HTTPS with a self-signed certificate (davtls.pem, made on first start)
 
 Range requests are supported everywhere so seeking works like a real server.
 """
-import base64, json, os, re, sys, threading, urllib.parse, email.utils
+import base64, json, os, re, ssl, subprocess, sys, threading, urllib.parse, email.utils
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WWW = os.path.join(ROOT, "www")
 DAV = os.path.join(ROOT, "dav")
 DAV_PREFIX = "/remote.php/dav/files/test/"
+TLS_CERT = os.path.join(ROOT, "davtls.pem")
 LOG = []
 
 
@@ -210,13 +212,27 @@ class Jelly(Quiet):
         self.do_GET(head=True)
 
 
+def tls_dav_server():
+    """The WebDAV share over HTTPS with a self-signed certificate (for "Trust this server's certificate")."""
+    if not os.path.exists(TLS_CERT):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
+                        "-subj", "/CN=cplay-test-dav", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
+                        "-keyout", TLS_CERT, "-out", TLS_CERT], check=True, capture_output=True)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(TLS_CERT)
+    srv = ThreadingHTTPServer(("0.0.0.0", 8769), Dav)
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    return srv
+
+
 def main():
     servers = [ThreadingHTTPServer(("0.0.0.0", 8765), Static),
                ThreadingHTTPServer(("0.0.0.0", 8766), Dav),
+               tls_dav_server(),
                ThreadingHTTPServer(("0.0.0.0", 18096), Jelly)]
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True).start()
-    print("serving 8765 static, 8766 webdav, 18096 jellyfin", flush=True)
+    print("serving 8765 static, 8766 webdav, 8769 webdav over TLS, 18096 jellyfin", flush=True)
     import time
     while True:
         time.sleep(5)

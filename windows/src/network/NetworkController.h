@@ -35,6 +35,7 @@ public:
     struct Server {
         QString id, type, name, address, user, base, userId, controlUrl;
         qint64 addedMs = 0;
+        bool trustCert = false;  // the user accepted this server's self-signed certificate
     };
 
     NetworkController(const QString &dataDir, const QString &version, QObject *parent = nullptr);
@@ -82,6 +83,10 @@ private:
     void load();
     void save() const;
     void commitServer(const Server &s, const QString &secret, bool keepSecret);
+    /** Trusted hosts = hosts of saved servers the user accepted a self-signed certificate for. */
+    void refreshTrust();
+    /** A failed save: restores the trusted hosts from the saved servers, then reports. */
+    void failSave(const QString &message, const QString &id);
     Server serverById(const QString &id) const;
     QString secretFor(const QString &id) const;
     ShareLogin loginFor(const Server &s) const;

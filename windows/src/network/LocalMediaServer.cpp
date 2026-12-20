@@ -1,4 +1,5 @@
 #include "LocalMediaServer.h"
+#include "CertTrust.h"
 #include "core/NetRules.h"
 
 #include <QDateTime>
@@ -44,6 +45,7 @@ public:
     bool open(QString *error) override
     {
         m_nam = std::make_unique<QNetworkAccessManager>();
+        CertTrust::install(m_nam.get());
         int status = 0;
         QByteArray range;
         const QByteArray body = get(0, 0, &status, &range);
