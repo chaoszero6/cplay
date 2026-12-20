@@ -14,6 +14,7 @@
 #include <memory>
 
 class QNetworkReply;
+class QTimer;
 class QUdpSocket;
 class LocalMediaServer;
 
@@ -58,6 +59,10 @@ public:
     Q_INVOKABLE void discover();
     Q_INVOKABLE void addDiscovered(int index);
     Q_INVOKABLE bool isNetworkKey(const QString &location) const;
+    /** Nextcloud browser sign-in (Login Flow v2, works with two-factor sign-in): emits nextcloudLoginUrl,
+     *  then saves the app password Nextcloud issues. Failures come as serverSaved(false, ...). */
+    Q_INVOKABLE void startNextcloudLogin(const QString &address, const QString &name, bool trustCert);
+    Q_INVOKABLE void cancelNextcloudLogin();
     /** Server-side resume point (Jellyfin) for a key, 0 if unknown. */
     Q_INVOKABLE qint64 resumePositionFor(const QString &location) const;
     /** Jellyfin playback reports: event = "start", "progress", "stop". */
@@ -74,6 +79,7 @@ signals:
     void serverSaved(bool ok, const QString &message, const QString &id);
     void browseDone(int request, const QVariantList &entries, const QString &error);
     void homeDone(int request, const QVariantList &sections, const QString &error);
+    void nextcloudLoginUrl(const QString &url);
 
 private:
     using Reply = std::function<void(int status, const QByteArray &body, const QString &error)>;
@@ -97,6 +103,8 @@ private:
     void browseDlna(int req, const Server &s, const QString &path);
     void browseShare(int req, const Server &s, const QString &path);
     void finishSave(bool ok, const QString &message, const Server &s, const QString &secret, bool keepSecret);
+    void pollNextcloudLogin();
+    void failNextcloudLogin(const QString &message);
 
     QString m_dataDir;
     QString m_version;
@@ -117,4 +125,10 @@ private:
     QVariantList m_discovered;
     bool m_discovering = false;
     QUdpSocket *m_ssdp = nullptr;
+    // Nextcloud browser sign-in in progress; a new generation invalidates replies of older attempts
+    QTimer *m_loginTimer = nullptr;
+    int m_loginGen = 0;
+    QString m_loginToken, m_loginEndpoint, m_loginServer, m_loginName;
+    bool m_loginTrust = false;
+    qint64 m_loginDeadlineMs = 0;
 };

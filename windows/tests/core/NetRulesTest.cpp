@@ -94,6 +94,10 @@ private slots:
     void webDav()
     {
         QCOMPARE(nextcloudDavRoot("cloud.example.com", "anna"), QString("https://cloud.example.com/remote.php/dav/files/anna/"));
+        QCOMPARE(nextcloudServerRoot("cloud.example.com"), QString("https://cloud.example.com"));
+        QCOMPARE(nextcloudServerRoot("https://c.org/nc/index.php/apps/files/?dir=/"), QString("https://c.org/nc"));
+        QCOMPARE(nextcloudServerRoot("http://h:8766/remote.php/dav/files/test/Films"), QString("http://h:8766"));
+        QCOMPARE(nextcloudServerRoot("  "), QString());
         QCOMPARE(nextcloudDavRoot("https://c.org/index.php/apps/files/?dir=/", "a b"), QString("https://c.org/remote.php/dav/files/a%20b/"));
         QCOMPARE(nextcloudDavRoot("http://h:8766/remote.php/dav/files/test/Films", "x"), QString("http://h:8766/remote.php/dav/files/test/"));
         QCOMPARE(webDavRoot("http://h/dav"), QString("http://h/dav/"));

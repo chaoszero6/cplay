@@ -177,7 +177,7 @@ QVariantList NetworkController::serverTypes() const
                            {"needsUser", user}, {"needsTls", tls}, {"help", help}};
     };
     return {t("jellyfin", "http://192.168.1.10:8096", true, "Your Jellyfin server address. CPlay signs in once and keeps only the access token."),
-            t("nextcloud", "cloud.example.com", true, "Your Nextcloud address. Use an app password if two-factor sign-in is on."),
+            t("nextcloud", "cloud.example.com", true, "Your Nextcloud address. Sign in with your browser (works with two-factor sign-in), or type a user name and app password."),
             t("webdav", "https://example.com/webdav", true, "The WebDAV folder address."),
             t("smb", "\\\\nas\\Videos", true, "\\\\server or \\\\server\\share. Leave the user empty for guest access."),
             t("ftp", "ftp://nas:21/videos", true, "Server name or ftp:// address. Leave the user empty for anonymous FTP."),
@@ -254,6 +254,81 @@ QList<QPair<QByteArray, QByteArray>> NetworkController::jellyfinHeaders(const QS
 }
 
 // ---- saving -----------------------------------------------------------------------
+
+void NetworkController::startNextcloudLogin(const QString &address, const QString &name, bool trustCert)
+{
+    cancelNextcloudLogin();
+    const QString root = NetRules::nextcloudServerRoot(address);
+    if (root.isEmpty()) { emit serverSaved(false, QStringLiteral("Type the server address"), QString()); return; }
+    const int gen = m_loginGen;
+    m_loginServer = root;
+    m_loginName = name.trimmed();
+    m_loginTrust = trustCert;
+    CertTrust::setTrusted(QUrl(root).host(), trustCert); // a self-signed server must answer the sign-in too
+    request("POST", root + QStringLiteral("/index.php/login/v2"), {}, {}, [=, this](int st, const QByteArray &body, const QString &err) {
+        if (gen != m_loginGen) return;
+        const QJsonObject o = QJsonDocument::fromJson(body).object();
+        const QJsonObject poll = o.value("poll").toObject();
+        const QString url = o.value("login").toString();
+        m_loginToken = poll.value("token").toString();
+        m_loginEndpoint = poll.value("endpoint").toString();
+        if (st != 200 || url.isEmpty() || m_loginToken.isEmpty() || m_loginEndpoint.isEmpty()) {
+            failNextcloudLogin(!err.isEmpty() ? err
+                               : st == 404 ? QStringLiteral("This Nextcloud is too old for browser sign-in. Use an app password instead")
+                               : QStringLiteral("Nextcloud answered %1").arg(st));
+            return;
+        }
+        m_loginDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 15 * 60 * 1000;
+        if (!m_loginTimer) {
+            m_loginTimer = new QTimer(this);
+            m_loginTimer->setInterval(2000);
+            connect(m_loginTimer, &QTimer::timeout, this, &NetworkController::pollNextcloudLogin);
+        }
+        m_loginTimer->start();
+        emit nextcloudLoginUrl(url); // QML opens it in the browser
+    });
+}
+
+void NetworkController::cancelNextcloudLogin()
+{
+    ++m_loginGen;
+    if (m_loginTimer) m_loginTimer->stop();
+    refreshTrust();
+}
+
+void NetworkController::pollNextcloudLogin()
+{
+    if (QDateTime::currentMSecsSinceEpoch() > m_loginDeadlineMs) {
+        failNextcloudLogin(QStringLiteral("Sign-in in the browser took too long. Try again"));
+        return;
+    }
+    const int gen = m_loginGen;
+    QList<QPair<QByteArray, QByteArray>> h{{"Content-Type", "application/x-www-form-urlencoded"}};
+    request("POST", m_loginEndpoint, h, "token=" + QUrl::toPercentEncoding(m_loginToken), [=, this](int st, const QByteArray &body, const QString &err) {
+        if (gen != m_loginGen) return;
+        if (st == 404 || st == 0) return; // 404: not approved yet; keep waiting
+        const QJsonObject o = st == 200 ? QJsonDocument::fromJson(body).object() : QJsonObject{};
+        const QString user = o.value("loginName").toString();
+        const QString appPassword = o.value("appPassword").toString();
+        if (st != 200 || user.isEmpty() || appPassword.isEmpty()) {
+            failNextcloudLogin(!err.isEmpty() ? err : QStringLiteral("Nextcloud answered %1").arg(st));
+            return;
+        }
+        ++m_loginGen; // approved: stop polling, then save like a typed-in app password
+        m_loginTimer->stop();
+        const QString server = o.value("server").toString();
+        saveServer(QVariantMap{{"type", QStringLiteral("nextcloud")}, {"address", server.isEmpty() ? m_loginServer : server},
+                               {"user", user}, {"password", appPassword}, {"name", m_loginName}, {"trustCert", m_loginTrust}});
+    });
+}
+
+void NetworkController::failNextcloudLogin(const QString &message)
+{
+    ++m_loginGen;
+    if (m_loginTimer) m_loginTimer->stop();
+    refreshTrust();
+    emit serverSaved(false, message, QString());
+}
 
 void NetworkController::finishSave(bool ok, const QString &message, const Server &s, const QString &secret, bool keepSecret)
 {

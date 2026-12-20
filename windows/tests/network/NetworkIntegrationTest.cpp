@@ -254,6 +254,29 @@ private slots:
         QCOMPARE(status, 404);
     }
 
+    void nextcloudLoginFlow()
+    {
+        // Browser sign-in (Login Flow v2): the page opens, the app password is issued after approval, and it is saved
+        QSignalSpy urls(m_net.get(), &NetworkController::nextcloudLoginUrl);
+        QSignalSpy saved(m_net.get(), &NetworkController::serverSaved);
+        m_net->startNextcloudLogin(QStringLiteral("http://127.0.0.1:8766/index.php/apps/files/"), QStringLiteral("Browser login"), false);
+        QVERIFY(saved.wait(30000));
+        QVERIFY2(saved.at(0).at(0).toBool(), qPrintable(saved.at(0).at(1).toString()));
+        QCOMPARE(urls.count(), 1);
+        QVERIFY(urls.at(0).at(0).toString().contains("/login/v2/flow/"));
+        const QString id = saved.at(0).at(2).toString();
+        const QVariantMap s = m_net->server(id);
+        QCOMPARE(s.value("name").toString(), QString("Browser login"));
+        QCOMPARE(s.value("user").toString(), QString("test"));
+        QVERIFY(s.value("hasPassword").toBool());
+        QVERIFY(find(browse(id, ""), "Movies").value("isFolder").toBool());
+        // A server without the sign-in endpoint is reported, not left waiting
+        QSignalSpy failed(m_net.get(), &NetworkController::serverSaved);
+        m_net->startNextcloudLogin(QStringLiteral("http://127.0.0.1:8765"), QStringLiteral("No login"), false);
+        QVERIFY(failed.wait(30000));
+        QVERIFY(!failed.at(0).at(0).toBool());
+    }
+
     void selfSignedTls()
     {
         if (!reachable(8769)) QSKIP("TLS WebDAV not running (tools/test-servers :8769)");

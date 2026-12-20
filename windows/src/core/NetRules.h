@@ -67,6 +67,8 @@ bool shouldReportProgress(qint64 lastReportMs, qint64 nowMs, bool stateChanged);
 
 // ---- WebDAV / Nextcloud ----------------------------------------------------
 QString nextcloudDavRoot(const QString &serverInput, const QString &user);
+/** Nextcloud server address without index.php / apps / remote.php parts, e.g. "https://cloud.example.com". */
+QString nextcloudServerRoot(const QString &serverInput);
 QString webDavRoot(const QString &input);
 QByteArray propfindBody();
 /** Children of [requestUrl] in a 207 multistatus (folders first, natural order, no hidden). */

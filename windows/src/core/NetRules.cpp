@@ -311,6 +311,20 @@ QString nextcloudDavRoot(const QString &serverInput, const QString &user)
     return base + QStringLiteral("/remote.php/dav/files/") + QString::fromUtf8(QUrl::toPercentEncoding(user)) + u'/';
 }
 
+QString nextcloudServerRoot(const QString &serverInput)
+{
+    if (serverInput.trimmed().isEmpty()) return {};
+    QString base = ensureScheme(serverInput.trimmed()).section(u'?', 0, 0);
+    static const QRegularExpression index(QStringLiteral("/index\\.php.*$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression apps(QStringLiteral("/(apps|login|s)/.*$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression remote(QStringLiteral("/remote\\.php.*$"), QRegularExpression::CaseInsensitiveOption);
+    base.remove(index);
+    base.remove(apps);
+    base.remove(remote);
+    while (base.endsWith(u'/')) base.chop(1);
+    return base;
+}
+
 QString webDavRoot(const QString &input)
 {
     QString s = ensureScheme(input.trimmed()).section(u'#', 0, 0);

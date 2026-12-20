@@ -8,12 +8,26 @@ Popup {
     property string editId: ""
     property string type: "jellyfin"
     property bool busy: false
+    property bool loginWaiting: false  // Nextcloud browser sign-in in progress
     property string error: ""
     readonly property var info: net.serverTypes.find(t => t.key === type) || ({})
     readonly property bool needsUser: info.needsUser === true
     readonly property bool needsTls: info.needsTls === true
 
+    function startLogin() {
+        if (busy) return
+        error = ""
+        busy = true
+        loginWaiting = true
+        net.startNextcloudLogin(addressField.text, nameField.text, trustBox.checked)
+    }
+    function cancelLogin() {
+        net.cancelNextcloudLogin()
+        busy = false
+        loginWaiting = false
+    }
     function openNew(kind) {
+        loginWaiting = false
         editId = ""
         type = kind || "jellyfin"
         nameField.text = ""; addressField.text = ""; userField.text = ""; passwordField.text = ""
@@ -23,6 +37,7 @@ Popup {
         addressField.forceActiveFocus()
     }
     function openEdit(id) {
+        loginWaiting = false
         const s = net.server(id)
         editId = id
         type = s.type
@@ -49,9 +64,11 @@ Popup {
 
     Connections {
         target: net
+        function onNextcloudLoginUrl(url) { Qt.openUrlExternally(url) }
         function onServerSaved(ok, message, id) {
             if (!dlg.opened) return
             dlg.busy = false
+            dlg.loginWaiting = false
             if (ok) dlg.close()
             else dlg.error = message
         }
@@ -169,9 +186,15 @@ Popup {
             Layout.topMargin: 6
             spacing: 8
             BusyIndicator { visible: dlg.busy; running: dlg.busy; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
-            Text { visible: dlg.busy; text: "Connecting…"; color: Theme.pageTextMuted; font.family: Theme.fontFamily; font.pixelSize: 13 }
+            Text { visible: dlg.busy; text: dlg.loginWaiting ? "Waiting for sign-in in your browser…" : "Connecting…"; color: Theme.pageTextMuted; font.family: Theme.fontFamily; font.pixelSize: 13 }
             Item { Layout.fillWidth: true }
-            PageButton { text: "Cancel"; enabled: !dlg.busy; onClicked: dlg.close() }
+            PageButton { text: "Cancel"; enabled: !dlg.busy || dlg.loginWaiting; onClicked: dlg.loginWaiting ? dlg.cancelLogin() : dlg.close() }
+            PageButton {
+                text: "Sign in with browser"
+                visible: dlg.type === "nextcloud"
+                enabled: !dlg.busy && addressField.text.trim().length > 0
+                onClicked: dlg.startLogin()
+            }
             PageButton { text: dlg.editId.length > 0 ? "Save" : "Connect"; primary: true; enabled: !dlg.busy && addressField.text.trim().length > 0; onClicked: dlg.submit() }
         }
     }

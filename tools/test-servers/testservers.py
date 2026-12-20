@@ -67,7 +67,32 @@ class Static(Quiet):
         self.do_GET(head=True)
 
 
+LOGIN = {"polls": 0}  # Nextcloud Login Flow v2 mock: approved on the third poll
+
+
 class Dav(Quiet):
+    def send_json(self, status, data):
+        body = json.dumps(data).encode()
+        self.send_response(status); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n: self.rfile.read(n)
+        path = urllib.parse.urlparse(self.path).path
+        scheme = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
+        base = f"{scheme}://{self.headers.get('Host', '127.0.0.1')}"
+        if path == "/index.php/login/v2":
+            LOGIN["polls"] = 0
+            return self.send_json(200, {"poll": {"token": "tok-test", "endpoint": base + "/index.php/login/v2/poll"},
+                                        "login": base + "/login/v2/flow/tok-test"})
+        if path == "/index.php/login/v2/poll":
+            LOGIN["polls"] += 1
+            if LOGIN["polls"] < 3:
+                return self.send_error(404)  # not approved yet
+            return self.send_json(200, {"server": base, "loginName": "test", "appPassword": "secret"})
+        self.send_error(404)
+
     def authed(self):
         want = "Basic " + base64.b64encode(b"test:secret").decode()
         if self.headers.get("Authorization") != want:
