@@ -166,6 +166,9 @@ ITEMS = {
 REPORTS = []
 
 
+QUICK = {"polls": 0}  # Jellyfin Quick Connect mock: approved on the third check
+
+
 class Jelly(Quiet):
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -186,6 +189,16 @@ class Jelly(Quiet):
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         body = self.body()
+        if path == "/QuickConnect/Initiate":
+            QUICK["polls"] = 0
+            self.json({"Secret": "qc-secret", "Code": "482913", "Authenticated": False}); return
+        if path == "/Users/AuthenticateWithQuickConnect":
+            data = json.loads(body or "{}")
+            if data.get("Secret") == "qc-secret" and QUICK["polls"] >= 3:
+                self.json({"User": {"Name": "test", "Id": "u1", "ServerId": "srv"}, "AccessToken": TOKEN, "ServerId": "srv"})
+            else:
+                self.json({}, 401)
+            return
         if path == "/Users/AuthenticateByName":
             data = json.loads(body or "{}")
             if data.get("Username") == "test" and data.get("Pw") == "secret":
@@ -202,6 +215,9 @@ class Jelly(Quiet):
     def do_GET(self, head=False):
         u = urllib.parse.urlparse(self.path)
         path = u.path
+        if path == "/QuickConnect/Connect":
+            QUICK["polls"] += 1
+            self.json({"Authenticated": QUICK["polls"] >= 3, "Secret": "qc-secret", "Code": "482913"}); return
         if path == "/System/Info/Public":
             self.json({"ServerName": "Mock Jellyfin", "Version": "10.9.11", "Id": "srv", "ProductName": "Jellyfin Server"}); return
         if path == "/debug/reports":

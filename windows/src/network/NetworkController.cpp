@@ -330,6 +330,93 @@ void NetworkController::failNextcloudLogin(const QString &message)
     emit serverSaved(false, message, QString());
 }
 
+void NetworkController::startQuickConnect(const QString &address, const QString &name, bool trustCert)
+{
+    cancelQuickConnect();
+    const QString base = jellyfinServerUrl(address.trimmed());
+    if (address.trimmed().isEmpty()) { emit serverSaved(false, QStringLiteral("Type the server address"), QString()); return; }
+    const int gen = m_qcGen;
+    m_qcServer = base;
+    m_qcName = name.trimmed();
+    m_qcTrust = trustCert;
+    CertTrust::setTrusted(QUrl(base).host(), trustCert);
+    request("POST", base + QStringLiteral("/QuickConnect/Initiate"), jellyfinHeaders(), {}, [=, this](int st, const QByteArray &body, const QString &err) {
+        if (gen != m_qcGen) return;
+        const QJsonObject o = st == 200 ? QJsonDocument::fromJson(body).object() : QJsonObject{};
+        m_qcSecret = o.value("Secret").toString();
+        const QString code = o.value("Code").toString();
+        if (m_qcSecret.isEmpty() || code.isEmpty()) {
+            failQuickConnect(!err.isEmpty() ? err
+                             : (st == 401 || st == 403 || st == 404) ? QStringLiteral("Quick Connect is turned off on this server")
+                             : jellyfinError(st));
+            return;
+        }
+        m_qcDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 5 * 60 * 1000;
+        if (!m_qcTimer) {
+            m_qcTimer = new QTimer(this);
+            m_qcTimer->setInterval(3000);
+            connect(m_qcTimer, &QTimer::timeout, this, &NetworkController::pollQuickConnect);
+        }
+        m_qcTimer->start();
+        emit quickConnectCode(code); // QML shows it; the user approves it in Jellyfin
+    });
+}
+
+void NetworkController::cancelQuickConnect()
+{
+    ++m_qcGen;
+    if (m_qcTimer) m_qcTimer->stop();
+    refreshTrust();
+}
+
+void NetworkController::pollQuickConnect()
+{
+    if (QDateTime::currentMSecsSinceEpoch() > m_qcDeadlineMs) {
+        failQuickConnect(QStringLiteral("The Quick Connect code expired. Try again"));
+        return;
+    }
+    const int gen = m_qcGen;
+    request("GET", m_qcServer + QStringLiteral("/QuickConnect/Connect?Secret=") + QString::fromUtf8(QUrl::toPercentEncoding(m_qcSecret)),
+            jellyfinHeaders(), {}, [=, this](int st, const QByteArray &body, const QString &err) {
+        if (gen != m_qcGen) return;
+        if (st == 0) return; // transient: keep waiting
+        if (st != 200) { failQuickConnect(!err.isEmpty() ? err : jellyfinError(st)); return; }
+        if (!QJsonDocument::fromJson(body).object().value("Authenticated").toBool()) return; // not approved yet
+        ++m_qcGen;
+        if (m_qcTimer) m_qcTimer->stop();
+        const QString secret = m_qcSecret, base = m_qcServer, name = m_qcName;
+        const bool trust = m_qcTrust;
+        const QByteArray authBody = QJsonDocument(QJsonObject{{"Secret", secret}}).toJson(QJsonDocument::Compact);
+        request("POST", base + QStringLiteral("/Users/AuthenticateWithQuickConnect"), jellyfinHeaders(), authBody,
+                [=, this](int st2, const QByteArray &authReply, const QString &err2) {
+            const auto auth = parseJellyfinAuth(authReply);
+            if (st2 != 200 || !auth) { failQuickConnect(!err2.isEmpty() ? err2 : QStringLiteral("Quick Connect sign-in failed")); return; }
+            request("GET", base + QStringLiteral("/System/Info/Public"), {}, {}, [=, this](int st3, const QByteArray &info, const QString &) {
+                const QString serverName = st3 == 200 ? QJsonDocument::fromJson(info).object().value("ServerName").toString() : QString();
+                Server s;
+                s.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(12);
+                s.type = QStringLiteral("jellyfin");
+                s.address = base;
+                s.base = base;
+                s.user = auth->userName;
+                s.userId = auth->userId;
+                s.trustCert = trust;
+                s.addedMs = QDateTime::currentMSecsSinceEpoch();
+                s.name = name.isEmpty() ? (serverName.isEmpty() ? QStringLiteral("Jellyfin") : serverName) : name;
+                finishSave(true, {}, s, auth->token, false);
+            });
+        });
+    });
+}
+
+void NetworkController::failQuickConnect(const QString &message)
+{
+    ++m_qcGen;
+    if (m_qcTimer) m_qcTimer->stop();
+    refreshTrust();
+    emit serverSaved(false, message, QString());
+}
+
 void NetworkController::finishSave(bool ok, const QString &message, const Server &s, const QString &secret, bool keepSecret)
 {
     if (ok) commitServer(s, secret, keepSecret);

@@ -254,6 +254,22 @@ private slots:
         QCOMPARE(status, 404);
     }
 
+    void jellyfinQuickConnect()
+    {
+        // Quick Connect: the code is shown, the server is saved once approved elsewhere, and its library browses
+        QSignalSpy codes(m_net.get(), &NetworkController::quickConnectCode);
+        QSignalSpy saved(m_net.get(), &NetworkController::serverSaved);
+        m_net->startQuickConnect(QStringLiteral("http://127.0.0.1:18096"), QStringLiteral("Quick"), false);
+        QVERIFY(saved.wait(30000));
+        QVERIFY2(saved.at(0).at(0).toBool(), qPrintable(saved.at(0).at(1).toString()));
+        QCOMPARE(codes.count(), 1);
+        QCOMPARE(codes.at(0).at(0).toString(), QString("482913"));
+        const QString id = saved.at(0).at(2).toString();
+        QCOMPARE(m_net->server(id).value("name").toString(), QString("Quick"));
+        QVERIFY(m_net->server(id).value("hasPassword").toBool());
+        QVERIFY(!browse(id, "").isEmpty());
+    }
+
     void nextcloudLoginFlow()
     {
         // Browser sign-in (Login Flow v2): the page opens, the app password is issued after approval, and it is saved

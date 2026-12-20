@@ -63,6 +63,9 @@ public:
      *  then saves the app password Nextcloud issues. Failures come as serverSaved(false, ...). */
     Q_INVOKABLE void startNextcloudLogin(const QString &address, const QString &name, bool trustCert);
     Q_INVOKABLE void cancelNextcloudLogin();
+    /** Jellyfin Quick Connect: emits quickConnectCode to show, and saves the server once approved elsewhere. */
+    Q_INVOKABLE void startQuickConnect(const QString &address, const QString &name, bool trustCert);
+    Q_INVOKABLE void cancelQuickConnect();
     /** Server-side resume point (Jellyfin) for a key, 0 if unknown. */
     Q_INVOKABLE qint64 resumePositionFor(const QString &location) const;
     /** Jellyfin playback reports: event = "start", "progress", "stop". */
@@ -80,6 +83,7 @@ signals:
     void browseDone(int request, const QVariantList &entries, const QString &error);
     void homeDone(int request, const QVariantList &sections, const QString &error);
     void nextcloudLoginUrl(const QString &url);
+    void quickConnectCode(const QString &code);
 
 private:
     using Reply = std::function<void(int status, const QByteArray &body, const QString &error)>;
@@ -105,6 +109,8 @@ private:
     void finishSave(bool ok, const QString &message, const Server &s, const QString &secret, bool keepSecret);
     void pollNextcloudLogin();
     void failNextcloudLogin(const QString &message);
+    void pollQuickConnect();
+    void failQuickConnect(const QString &message);
 
     QString m_dataDir;
     QString m_version;
@@ -131,4 +137,10 @@ private:
     QString m_loginToken, m_loginEndpoint, m_loginServer, m_loginName;
     bool m_loginTrust = false;
     qint64 m_loginDeadlineMs = 0;
+    // Jellyfin Quick Connect in progress (same stale-reply guard)
+    QTimer *m_qcTimer = nullptr;
+    int m_qcGen = 0;
+    QString m_qcSecret, m_qcServer, m_qcName;
+    bool m_qcTrust = false;
+    qint64 m_qcDeadlineMs = 0;
 };

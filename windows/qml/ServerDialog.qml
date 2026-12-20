@@ -8,7 +8,8 @@ Popup {
     property string editId: ""
     property string type: "jellyfin"
     property bool busy: false
-    property bool loginWaiting: false  // Nextcloud browser sign-in in progress
+    property bool loginWaiting: false  // browser sign-in (Nextcloud) or Quick Connect (Jellyfin) in progress
+    property string qcCode: ""         // Jellyfin Quick Connect code to approve in another session
     property string error: ""
     readonly property var info: net.serverTypes.find(t => t.key === type) || ({})
     readonly property bool needsUser: info.needsUser === true
@@ -21,13 +22,24 @@ Popup {
         loginWaiting = true
         net.startNextcloudLogin(addressField.text, nameField.text, trustBox.checked)
     }
+    function startQuickConnect() {
+        if (busy) return
+        error = ""
+        qcCode = ""
+        busy = true
+        loginWaiting = true
+        net.startQuickConnect(addressField.text, nameField.text, trustBox.checked)
+    }
     function cancelLogin() {
-        net.cancelNextcloudLogin()
+        if (type === "jellyfin") net.cancelQuickConnect()
+        else net.cancelNextcloudLogin()
         busy = false
         loginWaiting = false
+        qcCode = ""
     }
     function openNew(kind) {
         loginWaiting = false
+        qcCode = ""
         editId = ""
         type = kind || "jellyfin"
         nameField.text = ""; addressField.text = ""; userField.text = ""; passwordField.text = ""
@@ -38,6 +50,7 @@ Popup {
     }
     function openEdit(id) {
         loginWaiting = false
+        qcCode = ""
         const s = net.server(id)
         editId = id
         type = s.type
@@ -65,10 +78,12 @@ Popup {
     Connections {
         target: net
         function onNextcloudLoginUrl(url) { Qt.openUrlExternally(url) }
+        function onQuickConnectCode(code) { dlg.qcCode = code }
         function onServerSaved(ok, message, id) {
             if (!dlg.opened) return
             dlg.busy = false
             dlg.loginWaiting = false
+            dlg.qcCode = ""
             if (ok) dlg.close()
             else dlg.error = message
         }
@@ -176,6 +191,12 @@ Popup {
         }
         Text {
             Layout.fillWidth: true; wrapMode: Text.Wrap
+            visible: dlg.qcCode.length > 0
+            text: "Code " + dlg.qcCode + "  — approve it in Jellyfin: Profile › Quick Connect"
+            color: Theme.pageText; font.family: Theme.fontFamily; font.pixelSize: 16; font.weight: Font.DemiBold
+        }
+        Text {
+            Layout.fillWidth: true; wrapMode: Text.Wrap
             visible: dlg.needsUser
             text: "Passwords are encrypted for your Windows account and only sent to this server."
             color: Theme.pageTextMuted; font.family: Theme.fontFamily; font.pixelSize: 11
@@ -186,9 +207,19 @@ Popup {
             Layout.topMargin: 6
             spacing: 8
             BusyIndicator { visible: dlg.busy; running: dlg.busy; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
-            Text { visible: dlg.busy; text: dlg.loginWaiting ? "Waiting for sign-in in your browser…" : "Connecting…"; color: Theme.pageTextMuted; font.family: Theme.fontFamily; font.pixelSize: 13 }
+            Text {
+                visible: dlg.busy
+                text: dlg.loginWaiting ? (dlg.qcCode.length > 0 ? "Waiting for approval…" : "Waiting for sign-in in your browser…") : "Connecting…"
+                color: Theme.pageTextMuted; font.family: Theme.fontFamily; font.pixelSize: 13
+            }
             Item { Layout.fillWidth: true }
             PageButton { text: "Cancel"; enabled: !dlg.busy || dlg.loginWaiting; onClicked: dlg.loginWaiting ? dlg.cancelLogin() : dlg.close() }
+            PageButton {
+                text: "Quick Connect"
+                visible: dlg.type === "jellyfin"
+                enabled: !dlg.busy && addressField.text.trim().length > 0
+                onClicked: dlg.startQuickConnect()
+            }
             PageButton {
                 text: "Sign in with browser"
                 visible: dlg.type === "nextcloud"
