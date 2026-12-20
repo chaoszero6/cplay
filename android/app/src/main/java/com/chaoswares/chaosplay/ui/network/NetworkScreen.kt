@@ -449,6 +449,7 @@ private fun AddServerDialog(f: AddForm, viewModel: NetworkViewModel, onPlay: (Pl
     val tokens = chaosTokens()
     val isJellyfin = f.type == ServerType.JELLYFIN
     val isUrl = f.type == ServerType.URL
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = { if (!f.testing) viewModel.cancelAdd() },
         containerColor = tokens.surface,
@@ -541,7 +542,14 @@ private fun AddServerDialog(f: AddForm, viewModel: NetworkViewModel, onPlay: (Pl
                 if (f.testing) {
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(if (f.quickConnectCode != null) "Waiting for approval…" else "Testing connection…", style = ChaosType.Caption, color = tokens.textMuted)
+                    Text(
+                        when {
+                            f.waitingLogin -> "Waiting for sign-in in your browser…"
+                            f.quickConnectCode != null -> "Waiting for approval…"
+                            else -> "Testing connection…"
+                        },
+                        style = ChaosType.Caption, color = tokens.textMuted
+                    )
                 }
                 f.error?.let {
                     Spacer(Modifier.height(8.dp))
@@ -560,7 +568,15 @@ private fun AddServerDialog(f: AddForm, viewModel: NetworkViewModel, onPlay: (Pl
                 if (isJellyfin && f.quickConnectCode == null) {
                     TextButton(onClick = { viewModel.startQuickConnect() }, enabled = !f.testing && f.address.isNotBlank()) { Text("Quick Connect") }
                 }
-                TextButton(onClick = { viewModel.cancelAdd() }) { Text("Cancel") }
+                if (f.type == ServerType.NEXTCLOUD && !f.waitingLogin) {
+                    TextButton(
+                        onClick = {
+                            viewModel.startNextcloudLogin { url -> context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                        },
+                        enabled = !f.testing && f.address.isNotBlank()
+                    ) { Text("Sign in with browser") }
+                }
+                TextButton(onClick = { if (f.waitingLogin) viewModel.cancelNextcloudLogin() else viewModel.cancelAdd() }) { Text("Cancel") }
             }
         }
     )

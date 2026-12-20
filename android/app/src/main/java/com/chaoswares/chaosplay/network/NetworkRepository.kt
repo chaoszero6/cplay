@@ -13,7 +13,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.IOException
+import java.net.URLEncoder
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -424,6 +426,52 @@ class NetworkRepository private constructor(private val context: Context) {
         saveProfile(profile)
         registerCredentials(profile)
         return profile
+    }
+
+    /** A started Nextcloud browser sign-in: the page to open and how to poll for the result. */
+    class NcLoginFlow(val loginUrl: String, val token: String, val endpoint: String, val server: String)
+
+    /** The app password Nextcloud issues once the user approved the sign-in. */
+    class NcCredentials(val server: String, val loginName: String, val appPassword: String)
+
+    /** Starts Nextcloud's browser sign-in (Login Flow v2), which works with two-factor sign-in. */
+    suspend fun nextcloudLoginStart(address: String, trustAll: Boolean): NcLoginFlow {
+        val root = WebDavRules.nextcloudServerRoot(address)
+        if (root.isBlank()) throw NetworkError("Type the server address")
+        val validation = StreamRules.validate(root)
+        if (validation is StreamRules.Validation.Invalid) throw NetworkError(validation.reason)
+        NetHttp.trustHost(JellyfinRules.hostOf(root), trustAll)
+        val request = Request.Builder().url("$root/index.php/login/v2").post("".toRequestBody(null)).build()
+        val body = try {
+            execute(request)
+        } catch (e: HttpStatus) {
+            throw NetworkError(if (e.code == 404) "This Nextcloud is too old for browser sign-in. Use an app password" else WebDavRules.errorFor(e.code))
+        }
+        val o = runCatching { JSONObject(body) }.getOrNull() ?: throw NetworkError("Nextcloud did not start the sign-in")
+        val poll = o.optJSONObject("poll")
+        val token = poll?.optString("token").orEmpty()
+        val endpoint = poll?.optString("endpoint").orEmpty()
+        val loginUrl = o.optString("login")
+        if (loginUrl.isBlank() || token.isBlank() || endpoint.isBlank()) throw NetworkError("Nextcloud did not start the sign-in")
+        return NcLoginFlow(loginUrl, token, endpoint, root)
+    }
+
+    /** One check of a started sign-in: null while the user has not approved it yet. */
+    suspend fun nextcloudLoginPoll(flow: NcLoginFlow): NcCredentials? {
+        val form = "token=" + URLEncoder.encode(flow.token, "UTF-8")
+        val request = Request.Builder().url(flow.endpoint)
+            .post(form.toRequestBody("application/x-www-form-urlencoded".toMediaType())).build()
+        val body = try {
+            execute(request)
+        } catch (e: HttpStatus) {
+            if (e.code == 404) return null // not approved yet
+            throw NetworkError(WebDavRules.errorFor(e.code))
+        }
+        val o = runCatching { JSONObject(body) }.getOrNull() ?: throw NetworkError("Nextcloud sign-in failed")
+        val loginName = o.optString("loginName")
+        val appPassword = o.optString("appPassword")
+        if (loginName.isBlank() || appPassword.isBlank()) throw NetworkError("Nextcloud sign-in failed")
+        return NcCredentials(o.optString("server").ifBlank { flow.server }, loginName, appPassword)
     }
 
     private suspend fun propfind(url: String, auth: String?): List<WebDavRules.DavItem> {

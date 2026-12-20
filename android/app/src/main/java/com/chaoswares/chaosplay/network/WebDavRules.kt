@@ -68,6 +68,17 @@ object WebDavRules {
     }
 
     /** A generic WebDAV root: just make sure it is a folder URL. */
+    /** Nextcloud server address without index.php / apps / login / remote.php parts. */
+    fun nextcloudServerRoot(serverInput: String): String {
+        if (serverInput.isBlank()) return ""
+        return ensureScheme(serverInput.trim())
+            .substringBefore("?")
+            .replace(Regex("(?i)/index\\.php.*$"), "")
+            .replace(Regex("(?i)/(apps|login|s)/.*$"), "")
+            .replace(Regex("(?i)/remote\\.php.*$"), "")
+            .trimEnd('/')
+    }
+
     fun webDavRoot(input: String): String = ensureScheme(input.trim()).substringBefore('#').trimEnd('/') + "/"
 
     fun ensureScheme(input: String): String =

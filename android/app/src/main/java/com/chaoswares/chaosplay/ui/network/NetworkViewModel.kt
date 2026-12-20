@@ -47,7 +47,8 @@ data class AddForm(
     val trustAll: Boolean = false,
     val testing: Boolean = false,
     val error: String? = null,
-    val quickConnectCode: String? = null
+    val quickConnectCode: String? = null,
+    val waitingLogin: Boolean = false
 )
 
 data class BrowseState(
@@ -89,6 +90,7 @@ class NetworkViewModel(app: Application) : AndroidViewModel(app) {
 
     private var loadJob: Job? = null
     private var quickConnectJob: Job? = null
+    private var loginJob: Job? = null
 
     init {
         viewModelScope.launch { repo.ensureCredentials() }
@@ -252,7 +254,44 @@ class NetworkViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelAdd() {
         quickConnectJob?.cancel()
+        loginJob?.cancel()
         _form.value = null
+    }
+
+    /**
+     * Nextcloud browser sign-in: [openBrowser] shows the Nextcloud login page; once the user
+     * approves it, the app password Nextcloud issues is saved like a typed-in one.
+     */
+    fun startNextcloudLogin(openBrowser: (String) -> Unit) {
+        val f = _form.value ?: return
+        loginJob?.cancel()
+        _form.value = f.copy(testing = true, waitingLogin = true, error = null)
+        loginJob = viewModelScope.launch {
+            try {
+                val flow = repo.nextcloudLoginStart(f.address, f.trustAll)
+                openBrowser(flow.loginUrl)
+                val deadline = System.currentTimeMillis() + 15 * 60_000L
+                while (System.currentTimeMillis() < deadline) {
+                    delay(2_000)
+                    val creds = repo.nextcloudLoginPoll(flow) ?: continue
+                    val p = repo.webDavConnect(ServerType.NEXTCLOUD, creds.server, creds.loginName, creds.appPassword, f.name, f.trustAll)
+                    _form.value = null
+                    _message.value = "Connected to ${p.name}"
+                    push(NetDest.Dav(p.id, p.baseUrl))
+                    return@launch
+                }
+                _form.update { it?.copy(testing = false, waitingLogin = false, error = "Sign-in in the browser took too long. Try again") }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _form.update { it?.copy(testing = false, waitingLogin = false, error = e.message ?: "Sign-in failed") }
+            }
+        }
+    }
+
+    fun cancelNextcloudLogin() {
+        loginJob?.cancel()
+        _form.update { it?.copy(testing = false, waitingLogin = false) }
     }
 
     fun submitAdd(onPlayUrl: (PlayQueue) -> Unit) {

@@ -84,6 +84,13 @@ class NetworkRulesTest {
 
     // ---- WebDAV / Nextcloud ----
 
+    @Test fun `nextcloud server root for browser sign-in`() {
+        assertThat(WebDavRules.nextcloudServerRoot("cloud.example.com")).isEqualTo("https://cloud.example.com")
+        assertThat(WebDavRules.nextcloudServerRoot("https://c.org/nc/index.php/apps/files/?dir=/")).isEqualTo("https://c.org/nc")
+        assertThat(WebDavRules.nextcloudServerRoot("http://h:8766/remote.php/dav/files/test/Films")).isEqualTo("http://h:8766")
+        assertThat(WebDavRules.nextcloudServerRoot("   ")).isEmpty()
+    }
+
     @Test fun `nextcloud dav root from what people paste`() {
         assertThat(WebDavRules.nextcloudDavRoot("cloud.example.com", "bob"))
             .isEqualTo("https://cloud.example.com/remote.php/dav/files/bob/")
